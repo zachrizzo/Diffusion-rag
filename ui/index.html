@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EGD-RAG | Neural Evidence Interface</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600&family=Space+Mono:wght@400;700&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <!-- Vis.js for graph visualization -->
+    <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Sidebar / Control Panel -->
+        <aside class="sidebar glass-panel">
+            <div class="brand">
+                <div class="logo-icon"></div>
+                <h1>EGD-RAG</h1>
+            </div>
+
+            <div class="control-group">
+                <!-- Mode handled automatically -->
+            </div>
+
+            <div class="control-group">
+                <label class="label" for="user-input">Input</label>
+                <textarea id="user-input" placeholder="Enter your query or fact..."></textarea>
+                <button id="action-btn" class="btn-primary">
+                    <span class="btn-text">Execute</span>
+                    <div class="btn-glow"></div>
+                </button>
+            </div>
+
+            <div class="status-panel">
+                <div class="status-item">
+                    <span class="label">System Status</span>
+                    <span class="value status-online">Online</span>
+                </div>
+                <div class="status-item">
+                    <span class="label">Model</span>
+                    <span class="value" id="model-name">gpt-4o-mini</span>
+                </div>
+                <div class="status-item">
+                    <span class="label">Session</span>
+                    <span class="value" id="session-id">-</span>
+                </div>
+                <div class="status-item">
+                    <span class="label">Memories</span>
+                    <span class="value" id="memory-count">0</span>
+                </div>
+            </div>
+
+            <div class="control-group">
+                <button id="new-chat-btn" class="btn-secondary">
+                    <span class="btn-text">New Chat</span>
+                </button>
+            </div>
+
+            <div class="control-group">
+                <button id="clear-memories-btn" class="btn-danger">
+                    <span class="btn-text">Clear Memories</span>
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <!-- Tabbed Interface -->
+            <section class="glass-panel" style="display: flex; flex-direction: column;">
+                <!-- Tabs -->
+                <div class="tabs">
+                    <button class="tab active" data-tab="chat">Chat</button>
+                    <button class="tab" data-tab="memories">Memories</button>
+                    <button class="tab" data-tab="graph">Graph</button>
+                    <button class="tab" data-tab="ingest">Bulk Ingest</button>
+                </div>
+
+                <!-- Chat Tab Content -->
+                <div class="tab-content active" id="chat-tab">
+                    <div class="feed-container" id="feed-container">
+                        <!-- Messages will be injected here -->
+                        <div class="message system-message">
+                            <div class="avatar">AI</div>
+                            <div class="content">
+                                <p>System initialized. Ready for neural diffusion.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Memories Tab Content -->
+                <div class="tab-content" id="memories-tab">
+                    <div class="memories-list" id="memories-list">
+                        <div class="placeholder-text">No memories stored yet.</div>
+                    </div>
+                </div>
+
+                <!-- Graph Tab Content -->
+                <div class="tab-content" id="graph-tab">
+                    <div id="graph-container">
+                        <div class="graph-controls">
+                            <button class="graph-btn" id="graph-refresh">Refresh</button>
+                            <button class="graph-btn" id="graph-reset">Reset View</button>
+                        </div>
+                        <div class="graph-legend">
+                            <div class="legend-item">
+                                <div class="legend-color" style="background: var(--accent-primary);"></div>
+                                <span>Entities</span>
+                            </div>
+                            <div class="legend-item">
+                                <div class="legend-color" style="background: var(--accent-secondary);"></div>
+                                <span>Memories</span>
+                            </div>
+                            <div class="legend-item">
+                                <div class="legend-color" style="background: #4ade80;"></div>
+                                <span>Relationships</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bulk Ingest Tab Content -->
+                <div class="tab-content" id="ingest-tab">
+                    <div class="ingest-container">
+                        <div class="ingest-form">
+                            <div class="form-group">
+                                <label class="form-label">Dataset</label>
+                                <select id="dataset-select" class="form-select">
+                                    <option value="Anthropic/hh-rlhf">Anthropic/hh-rlhf (Human Feedback)</option>
+                                    <option value="tiny_shakespeare">tiny_shakespeare (Text)</option>
+                                    <option value="empathetic_dialogues">Empathetic Dialogues</option>
+                                    <option value="daily_dialog">Daily Dialog</option>
+                                </select>
+                            </div>
+
+                            <div class="form-group">
+                                <label class="form-label">Max Samples</label>
+                                <input type="number" id="max-samples-input" class="form-input" value="100" min="1" max="10000">
+                            </div>
+
+                            <div class="form-group">
+                                <label class="form-label">Batch Size</label>
+                                <input type="number" id="batch-size-input" class="form-input" value="100" min="1" max="1000">
+                            </div>
+
+                            <button id="start-ingest-btn" class="btn-primary">
+                                <span class="btn-text">Start Ingestion</span>
+                                <div class="btn-glow"></div>
+                            </button>
+
+                            <button id="stop-ingest-btn" class="btn-danger" style="display: none;">
+                                <span class="btn-text">Stop Ingestion</span>
+                            </button>
+                        </div>
+
+                        <div class="ingest-progress" id="ingest-progress" style="display: none;">
+                            <div class="progress-header">
+                                <span class="progress-status" id="progress-status">Initializing...</span>
+                            </div>
+
+                            <div class="progress-bar-container">
+                                <div class="progress-bar" id="progress-bar"></div>
+                            </div>
+
+                            <div class="progress-stats">
+                                <div class="stat-item">
+                                    <span class="stat-label">Processed</span>
+                                    <span class="stat-value" id="stat-processed">0 / 0</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Successful</span>
+                                    <span class="stat-value success" id="stat-successful">0</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Failed</span>
+                                    <span class="stat-value error" id="stat-failed">0</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Skipped</span>
+                                    <span class="stat-value" id="stat-skipped">0</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="ingest-log">
+                            <div class="log-header">Ingestion Log</div>
+                            <div class="log-content" id="log-content">
+                                <div class="log-placeholder">No logs yet. Start an ingestion to see progress.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Inspector Panel -->
+            <section class="inspector-section glass-panel">
+                <div class="section-header">
+                    <h2>Neural Inspector</h2>
+                </div>
+                <div class="inspector-content" id="inspector-content">
+                    <div class="placeholder-text">Execute a query to inspect neural activations.</div>
+                </div>
+            </section>
+        </main>
+    </div>
+    <script src="app.js"></script>
+</body>
+
+</html>
