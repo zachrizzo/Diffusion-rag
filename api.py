@@ -1,19 +1,24 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, BackgroundTasks
 from pydantic import BaseModel
-from typing import List, Dict, Any, Optional
+from typing import List, Optional, Dict, Any
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from ingest import generate_nep_node
 from graph import app as retrieval_graph
 from chat_graph import app as chat_graph
-from embeddings import embedder
 from schema import ChatNEP, ExtractionPayload, SessionContext
 from datetime import datetime
 import uuid
 import threading
+import asyncio
+import os
 from bulk_ingest_msc import BulkIngester
+from vector_store import vector_store
+from config import config
 
-app = FastAPI(title="EGD-RAG API", version="1.0")
+app = FastAPI(title="Defusion RAG API")
+
+print(f"[API] Starting up with RAG Engine: {config.engine.upper()}")
 
 app.add_middleware(
     CORSMiddleware,
@@ -84,7 +89,7 @@ class BulkIngestRequest(BaseModel):
     dataset_name: str = "Anthropic/hh-rlhf"
     max_samples: int = 100
     batch_size: int = 100
-    engine: str = "openai"
+    engine: Optional[str] = None  # If None, use current config engine
 
 class BulkIngestResponse(BaseModel):
     status: str
@@ -242,6 +247,55 @@ def health_check():
         "faiss_index_size": vector_store.index.ntotal if vector_store.index else 0
     }
 
+@app.get("/config/engine")
+def get_engine():
+    """Get the current active engine."""
+    return {
+        "engine": config.engine,
+        "available_engines": ["openai", "anthropic", "ollama"]
+    }
+
+@app.post("/config/engine")
+def set_engine(request: dict):
+    """
+    Set the active engine.
+    WARNING: This will reinitialize components and may require clearing the vector store
+    if switching between engines with different embedding dimensions.
+    """
+    global chat_graph, retrieval_graph, generate_nep_node
+
+    new_engine = request.get("engine", "").lower()
+
+    if new_engine not in ["openai", "anthropic", "ollama"]:
+        raise HTTPException(status_code=400, detail="Invalid engine. Must be 'openai', 'anthropic', or 'ollama'")
+
+    # Update config
+    config.engine = new_engine
+
+    # Reload modules to pick up new config
+    import importlib
+    import embeddings
+    import ingest
+    import chat_graph as chat_graph_module
+    import graph
+
+    # Reload the modules
+    importlib.reload(embeddings)
+    importlib.reload(ingest)
+    importlib.reload(chat_graph_module)
+    importlib.reload(graph)
+
+    # Update global references to use the newly reloaded modules
+    chat_graph = chat_graph_module.app
+    retrieval_graph = graph.app
+    generate_nep_node = ingest.generate_nep_node
+
+    return {
+        "status": "success",
+        "engine": config.engine,
+        "message": f"Chat model switched to {config.engine}. Embeddings remain Ollama (local, 768-dim)."
+    }
+
 @app.get("/memories")
 def list_memories():
     """List all stored memories."""
@@ -264,42 +318,67 @@ def list_memories():
         "memories": memories
     }
 
+@app.get("/memories/{memory_id}")
+def get_memory(memory_id: str):
+    """Get full details for a specific memory."""
+    from vector_store import vector_store
+    
+    nep = vector_store.get_nep(memory_id)
+    if not nep:
+        raise HTTPException(status_code=404, detail="Memory not found")
+        
+    # Convert to dict via Pydantic
+    return nep.dict()
+
 @app.delete("/memories")
 def clear_memories():
     """Clear all memories and reset FAISS index."""
     from vector_store import vector_store
     import os
+    from config import config
+    import faiss
 
     # Get count before clearing
     count = len(vector_store.neps)
 
     # Clear in-memory data
-    vector_store.neps.clear()
-    vector_store.id_map.clear()
-    vector_store.next_id = 0
+    # Reset vector store
     vector_store.index = None
-    vector_store.dimension = None
-
-    # Delete persistent files
+    vector_store.neps = {}
+    vector_store.id_map = {}
+    vector_store.next_id = 0
+    
     try:
+        # Delete files
         if os.path.exists("data/index.faiss"):
             os.remove("data/index.faiss")
         if os.path.exists("data/metadata.pkl"):
             os.remove("data/metadata.pkl")
+            
+        # Delete processed samples tracking
+        if os.path.exists("data/processed_samples.json"):
+            os.remove("data/processed_samples.json")
+            
+        # Re-initialize index with 768 dimensions (Ollama embeddings)
+        # We always use Ollama embeddings regardless of chat model
+        dimension = 768
+
+        vector_store.dimension = dimension
+        vector_store.index = faiss.IndexFlatL2(dimension)
+        
+        return {"status": "success", "message": "All memories and deduplication history cleared", "deleted_count": count}
     except Exception as e:
-        return {"error": f"Failed to delete files: {str(e)}"}
+        raise HTTPException(status_code=500, detail=f"Failed to clear memories: {str(e)}")
 
-    return {
-        "status": "cleared",
-        "deleted_count": count,
-        "message": f"Deleted {count} memories successfully"
-    }
-
-def run_bulk_ingestion(dataset_name: str, max_samples: int, batch_size: int, engine: str):
+def run_bulk_ingestion(dataset_name: str, max_samples: int, batch_size: int, engine: Optional[str]):
     """Run bulk ingestion in background thread."""
     global bulk_ingest_state
 
     try:
+        # Use current config engine if not specified
+        if engine is None:
+            engine = config.engine
+
         with ingestion_lock:
             bulk_ingest_state["active"] = True
             bulk_ingest_state["should_stop"] = False

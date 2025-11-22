@@ -474,7 +474,10 @@ if (startIngestBtn) {
 }
 
 if (stopIngestBtn) {
-    stopIngestBtn.addEventListener('click', stopBulkIngestion);
+    stopIngestBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        stopBulkIngestion();
+    });
 }
 
 async function startBulkIngestion() {
@@ -633,9 +636,9 @@ function updateIngestionUI(data) {
         }
         progressStatus.textContent = statusText;
         progressStatus.style.color = data.status === 'completed' ? '#4ade80' :
-                                      data.status === 'stopped' ? '#f59e0b' :
-                                      data.status === 'error' ? '#ef4444' :
-                                      '#f8fafc';
+            data.status === 'stopped' ? '#f59e0b' :
+                data.status === 'error' ? '#ef4444' :
+                    '#f8fafc';
     }
 
     // Update progress bar
@@ -676,3 +679,235 @@ function updateIngestionUI(data) {
         ingestProgress.style.display = 'block';
     }
 }
+
+// ======= ENGINE SWITCHER =======
+
+const engineSelect = document.getElementById('engine-select');
+const engineStatus = document.getElementById('engine-status');
+
+// Load current engine on page load
+loadCurrentEngine();
+
+// Handle engine change
+if (engineSelect) {
+    engineSelect.addEventListener('change', handleEngineChange);
+}
+
+async function loadCurrentEngine() {
+    try {
+        const response = await fetch('/config/engine');
+        if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+
+        const data = await response.json();
+
+        // Set the dropdown to current engine
+        if (engineSelect) {
+            engineSelect.value = data.engine;
+        }
+
+        // Update status indicator
+        updateEngineStatus(data.engine, 'active');
+
+        // Update model name display
+        const modelNames = {
+            'openai': 'gpt-4o-mini',
+            'anthropic': 'claude-3-haiku',
+            'ollama': 'qwen3:32b (Local)'
+        };
+        if (modelNameEl) {
+            modelNameEl.textContent = modelNames[data.engine] || data.engine;
+        }
+
+    } catch (error) {
+        console.error('Failed to load current engine:', error);
+        updateEngineStatus('unknown', 'error');
+    }
+}
+
+async function handleEngineChange(event) {
+    const newEngine = event.target.value;
+
+    // Confirm change
+    const confirmed = confirm(
+        `Switch chat model to ${newEngine.toUpperCase()}?\n\n` +
+        `Note: This only changes the chat/extraction model.\n` +
+        `Embeddings always use Ollama (local, free) for consistency.`
+    );
+
+    if (!confirmed) {
+        // Revert selection
+        loadCurrentEngine();
+        return;
+    }
+
+    updateEngineStatus(newEngine, 'switching');
+
+    try {
+        const response = await fetch('/config/engine', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ engine: newEngine })
+        });
+
+        if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+
+        const data = await response.json();
+
+        // Update status
+        updateEngineStatus(newEngine, 'active');
+
+        // Show success message
+        addMessage('system', `✅ Chat model switched to ${newEngine.toUpperCase()}. Embeddings remain Ollama (local).`);
+
+        // Update model name display
+        const modelNames = {
+            'openai': 'gpt-4o-mini',
+            'anthropic': 'claude-3-haiku',
+            'ollama': 'qwen3:32b (Local)'
+        };
+        if (modelNameEl) {
+            modelNameEl.textContent = modelNames[newEngine] || newEngine;
+        }
+
+    } catch (error) {
+        updateEngineStatus(newEngine, 'error');
+        addMessage('system', `❌ Failed to switch engine: ${error.message}`);
+        // Revert selection
+        loadCurrentEngine();
+    }
+}
+
+function updateEngineStatus(engine, status) {
+    if (!engineStatus) return;
+
+    const statusIndicator = engineStatus.querySelector('.status-indicator');
+    const statusText = engineStatus.querySelector('.status-text');
+
+    if (statusIndicator && statusText) {
+        switch (status) {
+            case 'active':
+                statusIndicator.style.background = '#4ade80'; // Green
+                statusText.textContent = `Active: ${engine.toUpperCase()}`;
+                statusText.style.color = '#4ade80';
+                break;
+            case 'switching':
+                statusIndicator.style.background = '#f59e0b'; // Orange
+                statusText.textContent = 'Switching...';
+                statusText.style.color = '#f59e0b';
+                break;
+            case 'error':
+                statusIndicator.style.background = '#ef4444'; // Red
+                statusText.textContent = 'Error';
+                statusText.style.color = '#ef4444';
+                break;
+            default:
+                statusIndicator.style.background = '#94a3b8'; // Gray
+                statusText.textContent = 'Unknown';
+                statusText.style.color = '#94a3b8';
+        }
+    }
+}
+
+// ======= JSON VIEWER MODAL =======
+
+const jsonModal = document.getElementById('json-modal');
+const jsonViewer = document.getElementById('json-viewer');
+const closeModal = document.querySelector('.close-modal');
+
+if (closeModal) {
+    closeModal.addEventListener('click', () => {
+        jsonModal.style.display = 'none';
+    });
+}
+
+window.addEventListener('click', (event) => {
+    if (event.target === jsonModal) {
+        jsonModal.style.display = 'none';
+    }
+});
+
+async function openMemoryDetails(memoryId) {
+    if (!jsonModal || !jsonViewer) return;
+
+    jsonViewer.textContent = 'Loading...';
+    jsonModal.style.display = 'block';
+
+    try {
+        const response = await fetch(`/memories/${memoryId}`);
+        if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+
+        const data = await response.json();
+
+        // Format JSON nicely
+        jsonViewer.textContent = JSON.stringify(data, null, 2);
+
+    } catch (error) {
+        jsonViewer.textContent = `Error loading memory details: ${error.message}`;
+    }
+}
+
+// Update loadRawMemories to add click listeners
+const originalLoadRawMemories = loadRawMemories;
+loadRawMemories = async function () {
+    const memoriesList = document.getElementById('memories-list');
+
+    try {
+        const response = await fetch('/memories');
+        if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+
+        const data = await response.json();
+
+        if (data.count === 0) {
+            memoriesList.innerHTML = '<div class="placeholder-text">No memories stored yet.</div>';
+            return;
+        }
+
+        memoriesList.innerHTML = '';
+
+        data.memories.forEach(mem => {
+            const card = document.createElement('div');
+            card.className = 'raw-memory-card';
+
+            // Add click handler
+            card.addEventListener('click', () => openMemoryDetails(mem.id));
+
+            const timestamp = new Date(mem.timestamp).toLocaleString();
+            const entities = mem.entities.join(', ') || 'None';
+
+            card.innerHTML = `
+                <div class="raw-memory-header">
+                    <span class="raw-memory-id">${mem.id.substring(0, 12)}...</span>
+                    <span class="raw-memory-timestamp">${timestamp}</span>
+                </div>
+                <div class="raw-memory-body">
+                    <div class="raw-memory-field">
+                        <span class="raw-memory-label">Summary:</span>
+                        <span class="raw-memory-value">${mem.summary}</span>
+                    </div>
+                    <div class="raw-memory-field">
+                        <span class="raw-memory-label">Intent:</span>
+                        <span class="raw-memory-value">${mem.intent}</span>
+                    </div>
+                    <div class="raw-memory-field">
+                        <span class="raw-memory-label">Importance:</span>
+                        <span class="raw-memory-value">${mem.importance}/10</span>
+                    </div>
+                    <div class="raw-memory-field">
+                        <span class="raw-memory-label">Entities:</span>
+                        <span class="raw-memory-value">${entities}</span>
+                    </div>
+                    <div class="raw-memory-field">
+                        <span class="raw-memory-label">Deprecated:</span>
+                        <span class="raw-memory-value">${mem.deprecated ? 'Yes' : 'No'}</span>
+                    </div>
+                </div>
+            `;
+
+            memoriesList.appendChild(card);
+        });
+
+    } catch (error) {
+        memoriesList.innerHTML = `<div class="placeholder-text">Error loading memories: ${error.message}</div>`;
+    }
+};
+

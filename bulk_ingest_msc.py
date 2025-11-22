@@ -27,6 +27,7 @@ from vector_store import VectorStore, vector_store as global_vector_store
 from ollama_extractor import OllamaExtractor
 from ollama_embeddings import OllamaEmbedder
 from ingest import generate_nep_node
+from config import config
 
 
 class BulkIngester:
@@ -57,31 +58,28 @@ class BulkIngester:
         self.autosave_interval = autosave_interval
         self.engine = engine.lower()
 
-        if self.engine not in {"openai", "ollama"}:
-            raise ValueError("Engine must be 'openai' or 'ollama'")
+        if self.engine not in {"openai", "anthropic", "ollama"}:
+            raise ValueError("Engine must be 'openai', 'anthropic', or 'ollama'")
+
+        # ALWAYS use Ollama embeddings (768-dim) for cost savings
+        # Only the LLM/extractor changes based on engine
+        print("[BulkIngester] Initializing with Ollama embeddings (768-dim)...")
+        self.embedder = OllamaEmbedder(model=embedding_model)
 
         if self.engine == "ollama":
-            print("[BulkIngester] Initializing Ollama components...")
+            print(f"[BulkIngester] Using Ollama extraction model: {extraction_model}")
             self.extractor = OllamaExtractor(model=extraction_model)
-            self.embedder = OllamaEmbedder(model=embedding_model)
-
-            # Initialize dedicated vector store (768 dims to match nomic embeddings)
-            self.vector_store = VectorStore(dimension=768)
-
-            if self.vector_store.load(output_dir):
-                print(f"[BulkIngester] Resuming from existing store with {len(self.vector_store.neps)} memories")
-            else:
-                print("[BulkIngester] Starting fresh ingestion")
         else:
+            print(f"[BulkIngester] Using {self.engine.upper()} for extraction with structured output")
             self.extractor = None
-            self.embedder = None
-            self.vector_store = global_vector_store
-            print("[BulkIngester] Using OpenAI ingestion pipeline (gpt-4o-mini + text-embedding-3-small)")
 
-            if self.vector_store.load(output_dir):
-                print(f"[BulkIngester] Loaded existing store with {len(self.vector_store.neps)} memories")
-            else:
-                print("[BulkIngester] No existing store found, starting fresh")
+        # Always use global vector store (768-dim Ollama embeddings)
+        self.vector_store = global_vector_store
+
+        if self.vector_store.load(output_dir):
+            print(f"[BulkIngester] Loaded existing store with {len(self.vector_store.neps)} memories")
+        else:
+            print("[BulkIngester] No existing store found, starting fresh")
 
         # Stats tracking
         self.stats = {
@@ -94,7 +92,41 @@ class BulkIngester:
 
         # Error log
         self.error_log = []
+        
+        # Deduplication tracking
+        self.processed_samples = set()
+        self.processed_samples_file = os.path.join(output_dir, "processed_samples.json")
+        self._load_processed_samples()
 
+    def _load_processed_samples(self):
+        """Load the set of already processed sample hashes."""
+        if os.path.exists(self.processed_samples_file):
+            try:
+                with open(self.processed_samples_file, 'r') as f:
+                    data = json.load(f)
+                    self.processed_samples = set(data.get("processed", []))
+                print(f"[BulkIngester] Loaded {len(self.processed_samples)} processed sample hashes")
+            except Exception as e:
+                print(f"[BulkIngester] Warning: Could not load processed samples: {e}")
+                self.processed_samples = set()
+        else:
+            print("[BulkIngester] No processed samples file found, starting fresh")
+    
+    def _save_processed_samples(self):
+        """Save the set of processed sample hashes."""
+        try:
+            with open(self.processed_samples_file, 'w') as f:
+                json.dump({"processed": list(self.processed_samples)}, f)
+        except Exception as e:
+            print(f"[BulkIngester] Warning: Could not save processed samples: {e}")
+    
+    def _get_sample_hash(self, conversation: Dict[str, Any]) -> str:
+        """Generate a hash for a conversation sample to track if it's been processed."""
+        import hashlib
+        # Create a stable string representation of the conversation
+        conv_str = json.dumps(conversation, sort_keys=True)
+        return hashlib.md5(conv_str.encode()).hexdigest()
+    
     def load_msc_dataset(self, split: str = "train", max_samples: int = None) -> List[Dict[str, Any]]:
         """
         Load conversational dataset from HuggingFace.
@@ -170,6 +202,11 @@ class BulkIngester:
             True if successful, False otherwise
         """
         try:
+            # Check for duplicates
+            sample_hash = self._get_sample_hash(conversation)
+            if sample_hash in self.processed_samples:
+                self.stats["skipped"] += 1
+                return False
             # Extract conversation text
             # Handle different dataset formats
             text = None
@@ -214,31 +251,30 @@ class BulkIngester:
                 self.stats["skipped"] += 1
                 return False
 
-            if self.engine == "ollama":
-                payload = self.extractor.extract(text)
-                embedding = self.embedder.embed_query(payload.summary)
+            # Unified ingestion path for both OpenAI and Ollama
+            # We pass the custom extractor/embedder if using Ollama
+            
+            ingest_state = {
+                "user_input": text,
+                "save_directory": self.output_dir,
+                # Pass the vector store instance to ensure we use the correct one (e.g. 768 dim for Ollama)
+                "vector_store": self.vector_store
+            }
+            
+            # Run the unified ingestion pipeline
+            # Always pass Ollama embedder, only pass extractor for Ollama engine
+            result = asyncio.run(generate_nep_node(
+                ingest_state,
+                custom_extractor=self.extractor if self.engine == "ollama" else None,
+                custom_embedder=self.embedder  # Always use Ollama embeddings
+            ))
 
-                nep = ChatNEP(
-                    segment_id=str(uuid.uuid4()),
-                    timestamp=datetime.now(),
-                    decay_rate=0.1,
-                    last_accessed=datetime.now(),
-                    payload=payload,
-                    deprecated=False
-                )
-
-                self.vector_store.add_nep(nep, embedding)
-            else:
-                result = asyncio.run(generate_nep_node({
-                    "user_input": text,
-                    "save_directory": self.output_dir
-                }))
-
-                if not result or "error" in result or "generated_nep" not in result:
-                    error_msg = result.get("error", "unknown error") if isinstance(result, dict) else "unknown error"
-                    raise RuntimeError(f"OpenAI ingestion pipeline failed: {error_msg}")
+            if not result or "error" in result or "generated_nep" not in result:
+                error_msg = result.get("error", "unknown error") if isinstance(result, dict) else "unknown error"
+                raise RuntimeError(f"Ingestion pipeline failed: {error_msg}")
 
             self.stats["successful"] += 1
+            self.processed_samples.add(sample_hash)
             return True
 
         except Exception as e:
@@ -288,6 +324,9 @@ class BulkIngester:
             }, f, indent=2)
 
         print(f"[BulkIngester] Checkpoint saved to {self.output_dir}/")
+        
+        # Save processed samples
+        self._save_processed_samples()
 
     def run(self, max_samples: int = None, split: str = "train"):
         """
@@ -380,9 +419,9 @@ def main():
     parser.add_argument("--split", type=str, default="train",
                         choices=["train", "validation", "test"],
                         help="Dataset split to use (default: train)")
-    parser.add_argument("--engine", type=str, default="openai",
-                        choices=["openai", "ollama"],
-                        help="Ingestion engine to use (default: openai)")
+    parser.add_argument("--engine", type=str, default=config.engine,
+                        choices=["openai", "ollama", "anthropic"],
+                        help=f"Ingestion engine to use (default: {config.engine})")
 
     args = parser.parse_args()
 

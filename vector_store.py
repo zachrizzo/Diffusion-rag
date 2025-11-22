@@ -3,13 +3,20 @@ import numpy as np
 from typing import List, Dict, Optional
 from datetime import datetime
 from schema import ChatNEP
+from config import config
 
 class VectorStore:
     def __init__(self, dimension: int = None):
         self.dimension = dimension
         self.index = None
-        if dimension:
-            self.index = faiss.IndexFlatL2(dimension)
+
+        # ALWAYS use 768 dimensions for Ollama embeddings
+        # (We always use Ollama embeddings regardless of chat model)
+        if self.dimension is None:
+            self.dimension = 768
+
+        if self.dimension:
+            self.index = faiss.IndexFlatL2(self.dimension)
         self.neps: Dict[str, ChatNEP] = {}
         self.id_map: Dict[int, str] = {} # FAISS ID -> NEP ID
         self.next_id = 0

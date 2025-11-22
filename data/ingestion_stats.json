@@ -1,8 +1,8 @@
 {
   "total_processed": 0,
-  "successful": 1,
-  "failed": 0,
-  "skipped": 0,
-  "start_time": "2025-11-20T16:08:41.460564",
-  "checkpoint_time": "2025-11-20T16:08:54.061643"
+  "successful": 0,
+  "failed": 90,
+  "skipped": 10,
+  "start_time": "2025-11-22T13:54:44.885009",
+  "checkpoint_time": "2025-11-22T13:54:55.668213"
 }

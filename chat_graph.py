@@ -2,22 +2,19 @@ import os
 from typing import List, Dict, Any, TypedDict, Literal
 from langgraph.graph import StateGraph, END
 from langchain_core.messages import SystemMessage, HumanMessage, BaseMessage
-from langchain_openai import ChatOpenAI
 from dotenv import load_dotenv
 
 from ingest import generate_nep_node
 from graph import app as retrieval_graph
 from embeddings import embedder
 from schema import ChatNEP
+from config import config
 
 # Load environment variables
 load_dotenv()
 
-# Initialize LLM with gpt-4o-mini (smallest/cheapest OpenAI model with structured outputs)
-llm = ChatOpenAI(
-    model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-    temperature=0
-)
+# Initialize LLM from global config
+llm = config.get_llm()
 
 class ChatState(TypedDict):
     user_input: str
@@ -95,7 +92,13 @@ async def ingest_node(state: ChatState) -> Dict[str, Any]:
         # user_embedding will be generated inside generate_nep_node if missing
     }
     
-    result = await generate_nep_node(ingest_state)
+    # Pass configured extractor/embedder to ensure correct engine is used
+    # This is crucial for Ollama which needs a custom extractor
+    result = await generate_nep_node(
+        ingest_state,
+        custom_extractor=config.get_extractor(),
+        custom_embedder=config.get_embedder()
+    )
     
     if "error" in result:
         return {"new_memory": None}
