@@ -460,6 +460,7 @@ const stopIngestBtn = document.getElementById('stop-ingest-btn');
 const datasetSelect = document.getElementById('dataset-select');
 const maxSamplesInput = document.getElementById('max-samples-input');
 const batchSizeInput = document.getElementById('batch-size-input');
+const maxConcurrentInput = document.getElementById('max-concurrent-input');
 const ingestProgress = document.getElementById('ingest-progress');
 const progressStatus = document.getElementById('progress-status');
 const progressBar = document.getElementById('progress-bar');
@@ -484,8 +485,9 @@ async function startBulkIngestion() {
     const dataset = datasetSelect.value;
     const maxSamples = parseInt(maxSamplesInput.value);
     const batchSize = parseInt(batchSizeInput.value);
+    const maxConcurrent = parseInt(maxConcurrentInput.value);
 
-    if (!dataset || !maxSamples || !batchSize) {
+    if (!dataset || !maxSamples || !batchSize || !maxConcurrent) {
         alert('Please fill in all fields');
         return;
     }
@@ -500,6 +502,11 @@ async function startBulkIngestion() {
         return;
     }
 
+    if (maxConcurrent < 1 || maxConcurrent > 20) {
+        alert('Max concurrent requests must be between 1 and 20');
+        return;
+    }
+
     try {
         const response = await fetch('/ingest/bulk', {
             method: 'POST',
@@ -507,7 +514,8 @@ async function startBulkIngestion() {
             body: JSON.stringify({
                 dataset_name: dataset,
                 max_samples: maxSamples,
-                batch_size: batchSize
+                batch_size: batchSize,
+                max_concurrent: maxConcurrent
             })
         });
 

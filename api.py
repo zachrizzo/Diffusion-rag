@@ -90,6 +90,7 @@ class BulkIngestRequest(BaseModel):
     max_samples: int = 100
     batch_size: int = 100
     engine: Optional[str] = None  # If None, use current config engine
+    max_concurrent: int = 5  # Max concurrent requests for ingestion
 
 class BulkIngestResponse(BaseModel):
     status: str
@@ -269,32 +270,47 @@ def set_engine(request: dict):
     if new_engine not in ["openai", "anthropic", "ollama"]:
         raise HTTPException(status_code=400, detail="Invalid engine. Must be 'openai', 'anthropic', or 'ollama'")
 
-    # Update config
-    config.engine = new_engine
+    # Store old engine for rollback
+    old_engine = config.engine
 
-    # Reload modules to pick up new config
-    import importlib
-    import embeddings
-    import ingest
-    import chat_graph as chat_graph_module
-    import graph
+    try:
+        # Update config
+        config.engine = new_engine
 
-    # Reload the modules
-    importlib.reload(embeddings)
-    importlib.reload(ingest)
-    importlib.reload(chat_graph_module)
-    importlib.reload(graph)
+        # Reload modules to pick up new config
+        import importlib
+        import embeddings
+        import ingest
+        import chat_graph as chat_graph_module
+        import graph
 
-    # Update global references to use the newly reloaded modules
-    chat_graph = chat_graph_module.app
-    retrieval_graph = graph.app
-    generate_nep_node = ingest.generate_nep_node
+        # Reload the modules
+        importlib.reload(embeddings)
+        importlib.reload(ingest)
+        importlib.reload(chat_graph_module)
+        importlib.reload(graph)
 
-    return {
-        "status": "success",
-        "engine": config.engine,
-        "message": f"Chat model switched to {config.engine}. Embeddings remain Ollama (local, 768-dim)."
-    }
+        # Update global references to use the newly reloaded modules
+        chat_graph = chat_graph_module.app
+        retrieval_graph = graph.app
+        generate_nep_node = ingest.generate_nep_node
+
+        return {
+            "status": "success",
+            "engine": config.engine,
+            "message": f"Chat model switched to {config.engine}. Embeddings remain Ollama (local, 768-dim)."
+        }
+    except ValueError as e:
+        # Rollback to old engine
+        config.engine = old_engine
+        error_msg = str(e)
+        if "API" in error_msg and "KEY" in error_msg:
+            raise HTTPException(status_code=400, detail=f"Missing API key: {error_msg}")
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        # Rollback to old engine
+        config.engine = old_engine
+        raise HTTPException(status_code=500, detail=f"Failed to switch engine: {str(e)}")
 
 @app.get("/memories")
 def list_memories():
@@ -370,7 +386,7 @@ def clear_memories():
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to clear memories: {str(e)}")
 
-def run_bulk_ingestion(dataset_name: str, max_samples: int, batch_size: int, engine: Optional[str]):
+def run_bulk_ingestion(dataset_name: str, max_samples: int, batch_size: int, engine: Optional[str], max_concurrent: int = 5):
     """Run bulk ingestion in background thread."""
     global bulk_ingest_state
 
@@ -393,14 +409,15 @@ def run_bulk_ingestion(dataset_name: str, max_samples: int, batch_size: int, eng
                 "skipped": 0
             }
 
-        append_ingest_log(f"Starting bulk ingestion: dataset={dataset_name}, max_samples={max_samples}, batch_size={batch_size}, engine={engine}")
+        append_ingest_log(f"Starting bulk ingestion: dataset={dataset_name}, max_samples={max_samples}, batch_size={batch_size}, engine={engine}, max_concurrent={max_concurrent}")
 
         # Create ingester
         ingester = BulkIngester(
             output_dir="data",
             batch_size=batch_size,
             autosave_interval=50,
-            engine=engine
+            engine=engine,
+            max_concurrent=max_concurrent
         )
 
         with ingestion_lock:
@@ -488,7 +505,7 @@ async def bulk_ingest_endpoint(request: BulkIngestRequest):
     # Start background thread
     thread = threading.Thread(
         target=run_bulk_ingestion,
-        args=(request.dataset_name, request.max_samples, request.batch_size, request.engine),
+        args=(request.dataset_name, request.max_samples, request.batch_size, request.engine, request.max_concurrent),
         daemon=True
     )
     thread.start()

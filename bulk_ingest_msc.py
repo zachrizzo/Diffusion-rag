@@ -40,7 +40,8 @@ class BulkIngester:
         autosave_interval: int = 1000,
         extraction_model: str = "qwen3:32b",
         embedding_model: str = "nomic-embed-text",
-        engine: str = "openai"
+        engine: str = "openai",
+        max_concurrent: int = 5
     ):
         """
         Initialize the bulk ingester.
@@ -52,11 +53,13 @@ class BulkIngester:
             extraction_model: Ollama model for entity extraction
             embedding_model: Ollama model for embeddings
             engine: 'openai' to reuse the existing ingestion pipeline, 'ollama' for local models
+            max_concurrent: Maximum number of concurrent requests (default 5 for Ollama)
         """
         self.output_dir = output_dir
         self.batch_size = batch_size
         self.autosave_interval = autosave_interval
         self.engine = engine.lower()
+        self.max_concurrent = max_concurrent
 
         if self.engine not in {"openai", "anthropic", "ollama"}:
             raise ValueError("Engine must be 'openai', 'anthropic', or 'ollama'")
@@ -286,9 +289,25 @@ class BulkIngester:
             })
             return False
 
-    def ingest_batch(self, conversations: List[Dict[str, Any]]) -> int:
+    async def process_conversation_async(self, conv: Dict[str, Any], semaphore: asyncio.Semaphore) -> bool:
         """
-        Process a batch of conversations.
+        Process a single conversation asynchronously with semaphore control.
+
+        Args:
+            conv: Conversation data
+            semaphore: Semaphore to limit concurrent requests
+
+        Returns:
+            True if successful, False otherwise
+        """
+        async with semaphore:
+            # Run the synchronous process_conversation in a thread pool
+            loop = asyncio.get_event_loop()
+            return await loop.run_in_executor(None, self.process_conversation, conv)
+
+    async def ingest_batch_async(self, conversations: List[Dict[str, Any]]) -> int:
+        """
+        Process a batch of conversations concurrently.
 
         Args:
             conversations: List of conversation samples
@@ -296,9 +315,19 @@ class BulkIngester:
         Returns:
             Number of successfully processed conversations
         """
+        semaphore = asyncio.Semaphore(self.max_concurrent)
+
+        # Create tasks for all conversations
+        tasks = [
+            self.process_conversation_async(conv, semaphore)
+            for conv in conversations
+        ]
+
+        # Process with progress bar
         successful = 0
-        for conv in tqdm(conversations, desc="Processing batch", leave=False):
-            if self.process_conversation(conv):
+        for i, task in enumerate(tqdm(asyncio.as_completed(tasks), total=len(tasks), desc=f"Processing batch (max {self.max_concurrent} concurrent)", leave=False)):
+            result = await task
+            if result:
                 successful += 1
 
             self.stats["total_processed"] += 1
@@ -308,6 +337,18 @@ class BulkIngester:
                 self.save_checkpoint()
 
         return successful
+
+    def ingest_batch(self, conversations: List[Dict[str, Any]]) -> int:
+        """
+        Process a batch of conversations (wrapper for async version).
+
+        Args:
+            conversations: List of conversation samples
+
+        Returns:
+            Number of successfully processed conversations
+        """
+        return asyncio.run(self.ingest_batch_async(conversations))
 
     def save_checkpoint(self):
         """Save current progress to disk."""
