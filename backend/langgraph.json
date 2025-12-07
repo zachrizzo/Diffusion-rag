@@ -1,0 +1,7 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "nep_agent": "./nep_memory/graph.py:create_graph"
+  },
+  "env": ".env"
+}
