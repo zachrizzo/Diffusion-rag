@@ -3,42 +3,37 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "nep-memory"
+name = "diffusion-rag"
 version = "0.1.0"
-description = "Neural Evidence Packs vs. mem0 head-to-head harness"
+description = "Entropy-Guided Probability-Field Diffusion Retrieval"
 requires-python = ">=3.10"
 authors = [
-  {name = "Neural Evidence Packs"}
+  {name = "Your Name"}
 ]
 dependencies = [
   "fastapi>=0.111",
   "uvicorn[standard]>=0.30",
-  "langchain>=0.3.4",
-  "langchain-community>=0.3.3",
-  "langgraph>=0.1.21",
-  "langsmith>=0.1.89",
-  "mem0ai>=1.0.0",
   "pydantic>=2.8",
-  "pydantic-settings>=2.2",
-  "python-dotenv>=1.0",
   "numpy>=1.26",
   "faiss-cpu>=1.7.4",
   "sentence-transformers>=3.0",
-  "scikit-learn>=1.5",
-  "networkx>=3.2",
   "orjson>=3.10",
-  "sqlalchemy>=2.0",
-  "jinja2>=3.1",
-  "tenacity>=8.2",
-  "httpx>=0.27"
+  "httpx>=0.27",
+  "beir>=2.2.0,<3.0.0",
+  "networkx>=3.0",
+  "scipy>=1.11",
 ]
 
 [project.optional-dependencies]
+benchmarks = [
+  "datasets>=2.14.0",
+  "tabulate>=0.9.0",
+]
 dev = [
   "pytest>=8.3",
   "pytest-asyncio>=0.23",
-  "ruff>=0.6"
+  "ruff>=0.6",
 ]
 
 [project.scripts]
-nep-api = "app.main:run"
+diffusion-api = "app.main:run"

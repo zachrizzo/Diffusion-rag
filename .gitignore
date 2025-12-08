@@ -1,14 +1,47 @@
-backend/.venv/
-backend/data/*.jsonl
-backend/data/*.tmp
-backend/data/neps.jsonl
-backend/data/neighbors.json
-backend/data/mem0_memories.jsonl
+
+# Python
 __pycache__/
-*.pyc
-node_modules/
-frontend/node_modules/
-.env
-.DS_Store
-.dist/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
 dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environment
+venv/
+env/
+ENV/
+.env
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Logs
+logs/
+*.log
+
+# Project specific
+backend/.langgraph_api/
+backend/data/external/graphrag_benchmarks/
+backend/data/benchmark_hotpotqa.db
+backend/data/hotpotqa/corpus.jsonl

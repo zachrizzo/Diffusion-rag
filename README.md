@@ -1,47 +1,48 @@
-# EGD-RAG with Neural Evidence Packs (NEPs)
+# Diffusion RAG
 
-Production-grade prototype of the Entropy-Guided Diffusion RAG system. NEPs are atomic memories (one primary fact/entity) carrying decay, sentiment, and update metadata. Retrieval diffuses a probability field over vector space anchored to the user + query embeddings—no explicit graph edges needed.
+Entropy-Guided Diffusion for Retrieval Augmented Generation.
 
-- **Edge-less retrieval:** Entropy-guided diffusion with annealing, decay weighting, sentiment nudge, and per-user sharded FAISS search.
-- **Smart ingestion:** Prefer LLM-generated NEPs end-to-end; still has regex + sim-search fallback for update vs. create (`I live in` → update, `I am in` → create temp), conflict deprecation via decay bump.
-- **Storage:** SQLite for NEP blobs; FAISS HNSW for vectors; isolation by `user_id`.
-- **APIs:** FastAPI `/ingest`, `/retrieve`, `/neps`, `/prune`, `/reset`, `/health`.
-- **Docs:** `docs/Method.md` (design/pseudocode), `docs/API.md` (REST).
+A novel retrieval system that uses entropy-guided probability diffusion for memory retrieval with user context personalization. It treats retrieval as a diffusion process over a dynamically constructed local graph, offering a middle ground between simple vector search and expensive global graph methods.
+
+## Features
+
+- **Entropy-Guided Retrieval**: Uses probability diffusion to find relevant information, filtering out noise.
+- **Dynamic Local Graphs**: No need to maintain a heavy global graph; relationships are computed on the fly.
+- **Memory Decay**: Memories fade over time unless accessed, mimicking human memory.
+- **User Context**: Retrieval is personalized based on user history and context.
+
+## Architecture
+
+- `backend/diffusion_memory/`: Core library for diffusion retrieval, storage, and models.
+- `backend/app/`: FastAPI service.
+- `backend/benchmarks/`: Comprehensive benchmark suite (Scale, Multi-hop, Noise, Conversational).
+- `backend/tests/`: Unit tests.
 
 ## Quickstart
 
-```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -e .
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-# optional: export SENTENCE_TRANSFORMERS_HOME to cache models
-```
+1.  **Install**:
+    ```bash
+    cd backend
+    pip install -e .[benchmarks,dev]
+    ```
 
-Hit the API:
+2.  **Run Service**:
+    ```bash
+    uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+    ```
 
-```bash
-curl -X POST http://localhost:8000/ingest -H "Content-Type: application/json" \
-  -d '{"user_id":"user-123","text":"I live in Paris. I am in London visiting."}'
-curl -X POST http://localhost:8000/retrieve -H "Content-Type: application/json" \
-  -d '{"user_id":"user-123","query":"Where do I live?","top_m":4}'
-```
+3.  **Run Benchmarks**:
+    ```bash
+    # Standard academic benchmarks (SciFact, NFCorpus, HotpotQA)
+    python -m benchmarks.run --preset standard
+    
+    # Multi-hop reasoning benchmarks
+    python -m benchmarks.run --preset multihop --limit 100
+    
+    # Full comprehensive suite
+    python -m benchmarks.run --preset full
+    ```
 
-## Tests & Benchmarks
+## Documentation
 
-```bash
-cd backend
-pytest
-```
-
-The tests cover hashing, ingestion rules (update vs. create), decay pruning, and diffusion retrieval logic. Add benchmarks under `backend/bench/` to compare against vanilla RAG/GraphRAG/Mem0 as needed.
-
-## Repo Layout
-
-- `backend/nep_memory/`: NEP schema, hashing, embeddings (SentenceTransformers with hashed fallback), SQLite+FAISS store, summarizer, diffusion retrieval.
-- `backend/app/`: FastAPI wiring.
-- `backend/tests/`: Pytest coverage of ingestion + retrieval behaviors.
-- `docs/`: Methodology + API reference.
-- `frontend/`: Existing UI scaffold (untouched for this prototype).
-
-See `docs/Method.md` for a walk-through of the EGD-RAG algorithm and NEP lifecycle.
+See `docs/Method.md` for algorithm details.
